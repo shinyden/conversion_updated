@@ -118,9 +118,9 @@ SECTIONS: list[dict] = [
                 "e.g. `{p}battle @rival random 3 >590<700`",
             ),
             (
-                "`{p}battle ai [random] [1-6] [>min<max]`",
+                "`{p}battle ai [1-6] [>min<max]`",
                 "Fight the bot. Starts at once, random teams only.\n"
-                "To set a size you must include `random`: `{p}battle ai random 6`",
+                "e.g. `{p}battle ai 6 >550`",
             ),
             (
                 "`{p}battle add <name>, <name>, …`",
@@ -132,7 +132,8 @@ SECTIONS: list[dict] = [
             ),
             (
                 "`{p}battle cancel`",
-                "Cancel a challenge or end a battle in this channel. Nothing is recorded.",
+                "Cancel a challenge or end a battle. Nothing is recorded. "
+                "Trainers in it or Manage Messages only.",
             ),
             (
                 "`{p}bpf [@user]`  •  `{p}bpf ai`",
@@ -178,8 +179,8 @@ SECTIONS: list[dict] = [
             ),
             (
                 "`{p}gym cancel`",
-                "Cancel a challenge before the battle starts. Once it has started, "
-                "use `{p}battle forfeit`.",
+                "Cancel a challenge before the battle starts (challenger or Manage "
+                "Messages). Once it has started, use `{p}battle forfeit`.",
             ),
         ],
     },
@@ -374,11 +375,35 @@ SECTIONS: list[dict] = [
 
     # ── Activity ─────────────────────────────────────────────────────────────
     {
-        "key": "activity", "name": "Activity & Filter", "emoji": "📈",
+        "key": "activity", "name": "Activity & Moderation", "emoji": "📈",
         "color": discord.Color.blue(),
-        "summary": "Message graphs, chat leaderboard, word filter",
-        "aliases": ["mg", "messagegraph", "mlb", "mleaderboard", "moderation"],
+        "summary": "Snipe, purge, message graphs, word filter",
+        "aliases": [
+            "mg", "messagegraph", "mlb", "mleaderboard", "moderation", "snipe",
+            "editsnipe", "esnipe", "clearsnipe", "csnipe", "purge", "clear",
+            "slowmode", "slow",
+        ],
         "fields": [
+            (
+                "`{p}snipe [1-10]`",
+                "Show a message deleted in this channel in the last hour. 1 is the newest.",
+            ),
+            (
+                "`{p}editsnipe [1-10]`  •  `{p}esnipe`",
+                "Show what an edited message said before.",
+            ),
+            (
+                "`{p}clearsnipe`  •  `{p}csnipe`  *(Manage Messages)*",
+                "Forget this channel's snipe history.",
+            ),
+            (
+                "`{p}purge <1-100> [@user]`  •  `{p}clear`  *(Manage Messages)*",
+                "Delete recent messages. With a user, only theirs from that many.",
+            ),
+            (
+                "`{p}slowmode <seconds>`  •  `{p}slow`  *(Manage Channels)*",
+                "Set slowmode for this channel. `0` turns it off.",
+            ),
             (
                 "`{p}mg <hours> [@user]`  •  `{p}messagegraph`",
                 "Graph of messages sent, up to 168 hours (7 days), in IST.",
@@ -432,9 +457,24 @@ SECTIONS: list[dict] = [
     {
         "key": "admin", "name": "Server Tools", "emoji": "🛠️",
         "color": discord.Color.dark_grey(),
-        "summary": "Roles, user info, server info",
-        "aliases": ["roles", "roleadd", "roleremove", "rolelist", "userinfo", "serverinfo"],
+        "summary": "Roles, user info, avatars, server info",
+        "aliases": [
+            "roles", "roleadd", "roleremove", "rolelist", "userinfo", "serverinfo",
+            "latency", "avatar", "av", "roleinfo",
+        ],
         "fields": [
+            (
+                "`{p}avatar [@user]`  •  `{p}av`",
+                "Show a full-size avatar.",
+            ),
+            (
+                "`{p}roleinfo <role>`",
+                "Details about a role.",
+            ),
+            (
+                "`{p}latency`",
+                "Check how fast the bot is responding.",
+            ),
             (
                 "`{p}roleadd @user <role name>`  *(Manage Roles)*",
                 "Give a member a role. The bot owner can also use this.",
