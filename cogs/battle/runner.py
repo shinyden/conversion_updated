@@ -65,6 +65,28 @@ class Battle:
         self.forfeit_reason: Optional[str] = None
         self.current_panel: Optional["BattlePanel"] = None
         self.afk_strikes: dict = {}
+        # `!battle cancel` / forfeit support.
+        self.cancelled = False
+        self.finished = False  # True once the outcome is decided
+        self.switch_future: Optional[asyncio.Future] = None
+
+    async def interrupt(self):
+        """Wake the turn loop right away after a cancel or forfeit, instead
+        of leaving it waiting for the turn timer."""
+        if self.switch_future is not None and not self.switch_future.done():
+            self.switch_future.set_result(self.t1.active_idx)
+        panel = self.current_panel
+        if panel is None:
+            return
+        panel.stop()
+        panel.event.set()
+        for item in panel.children:
+            item.disabled = True
+        if panel.message is not None:
+            try:
+                await panel.message.edit(view=panel)
+            except discord.HTTPException:
+                pass
 
     async def build_embed(self, turn: int, last_summary: Optional[str],
                            final: bool = False, winner: Optional[Trainer] = None):
@@ -326,6 +348,7 @@ class Battle:
             trainer.switch_cooldown = 3
             return pick_best_replacement(trainer, other)
         future = asyncio.get_event_loop().create_future()
+        self.switch_future = future
         view = ForcedSwitchView(trainer, future)
         await self.channel.send(
             f"{trainer.user.mention}, **{trainer.active.name.title()}** fainted! "
@@ -365,7 +388,8 @@ class Battle:
         last_summary: Optional[str] = None
         pending_switches: list = []  # trainers whose active fainted last turn
 
-        while self.t1.alive_team and self.t2.alive_team and self.forfeited_trainer is None:
+        while (self.t1.alive_team and self.t2.alive_team
+               and self.forfeited_trainer is None and not self.cancelled):
             # 1) Recap last turn's results as a plain text-only embed
             #    (nothing to recap yet on turn 1).
             if last_summary:
@@ -377,6 +401,8 @@ class Battle:
             #    last turn to send out a replacement.
             for trainer in pending_switches:
                 new_idx = await self.get_forced_switch(trainer)
+                if self.cancelled or self.forfeited_trainer is not None:
+                    break
                 # The fainted mon's stat stages don't matter anymore, but
                 # reset them anyway for consistency in case it's ever
                 # revived/re-checked; the real point is first_turn on the
@@ -400,7 +426,7 @@ class Battle:
             # A forfeit may have landed while there was no panel open (e.g.
             # during the recap pause or a forced-switch prompt) — stop here
             # instead of dealing out a whole extra turn nobody will use.
-            if self.forfeited_trainer is not None:
+            if self.forfeited_trainer is not None or self.cancelled:
                 break
 
             # 2) The actual actionable panel: image + trainer info + move
@@ -418,9 +444,9 @@ class Battle:
             await panel.event.wait()
             self.current_panel = None
 
-            # `!battle forfeit` may have fired while this turn's panel was
-            # open — stop immediately rather than resolving the turn.
-            if self.forfeited_trainer is not None:
+            # `!battle forfeit` / `cancel` may have fired while this turn's
+            # panel was open — stop rather than resolving the turn.
+            if self.forfeited_trainer is not None or self.cancelled:
                 break
 
             # AFK tracking: a trainer who misses AFK_FORFEIT_STRIKES turns
@@ -612,6 +638,11 @@ class Battle:
             last_summary = "\n".join(lines) if lines else "No actions were taken."
             turn += 1
 
+        # A cancelled battle has no winner: no stats, no Elo, no rematch.
+        if self.cancelled:
+            return
+        self.finished = True
+
         if self.forfeited_trainer is not None:
             loser = self.forfeited_trainer
             winner = self.t2 if loser is self.t1 else self.t1
@@ -642,7 +673,7 @@ class Battle:
         await self._send_embed(final_embed, final_file)
 
         # Record win/loss for every human trainer in the battle (skip the
-        # bot's own side — `!pf` tracks people, not the bot). vs_ai is True
+        # bot's own side — `!bpf` tracks people, not the bot). vs_ai is True
         # whenever the opponent was the bot, so a `!battle @<bot>` fight
         # logs under "Vs AI" and a normal PvP fight logs under "Vs Humans"
         # for both participants.
@@ -679,6 +710,11 @@ class Battle:
         )
 
         self.cog.active_battles.pop(self.channel.id, None)
+
+        # Gym battles (bot side has a title) get no rematch button: it would
+        # start an ordinary random bot battle, not the gym again.
+        if self.t1.title or self.t2.title:
+            return
 
         # Offer a quick rematch — same matchup, format, team size, and BST
         # filter as this battle. Only the two trainers involved can use it.
