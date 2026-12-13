@@ -27,7 +27,7 @@ Commands (prefix, assumes bot already has a command_prefix like "!")
                 on accept.
     - custom  → both trainers then build their own team with `!battle add`.
 
-!battle @<bot's name> random [count] [>min<max]
+!battle @<bot's name> [count] [>min<max]
 !battle ai [count] [>min<max]
     Battle the bot itself instead of another user — no Accept/Decline step,
     the battle starts immediately. `ai` (or `bot`) works as a shorthand for
@@ -46,7 +46,8 @@ Commands (prefix, assumes bot already has a command_prefix like "!")
 
 !battle cancel
     Cancels a pending challenge/team-build, or force-ends an active battle
-    in the current channel with no winner/loser recorded.
+    in the current channel with no winner/loser recorded. Only the trainers
+    involved, or someone with Manage Messages, can do this.
 
 !battle forfeit
     Forfeits the active battle in this channel — unlike `!battle cancel`,
@@ -55,12 +56,12 @@ Commands (prefix, assumes bot already has a command_prefix like "!")
     90s timer) is also auto-forfeited, so a stalled/AFK trainer can't
     stall a battle forever.
 
-!pf [@user]
+!bpf [@user]
     Shows a trainer's all-time battle record (defaults to yourself),
     split into "Vs Humans" (PvP) and "Vs AI" (`!battle @<bot's name>`)
     totals/wins/losses.
 
-!pf ai
+!bpf ai
     Shows the BOT's own global record — total battles, wins, and losses
     across every `!battle @<bot>` fight anyone in the server has played
     against it. (The flip side of everyone's individual "Vs AI" stats.)
@@ -175,6 +176,7 @@ from discord.ext import commands
 from .battle.constants import LEVEL, GYM_TYPES, GYM_TYPE_EMOJI, GYM_TOTAL_BADGES
 from .battle.pokeapi import (
     get_pokemon_data, pick_moves, parse_bst_filter, format_bst_filter, build_team,
+    BST_FILTER_RE,
 )
 from .battle.engine import BattlePokemon
 from .battle.trainer_ai import Trainer, PendingChallenge
@@ -189,12 +191,28 @@ def _col():
     return _db.get_db()
 
 
+def _parse_options(raw: str):
+    """Read `[random|custom] [count] [>min<max]` in any order, each optional.
+    Returns (fmt, count, bst_filter_text, unknown_words)."""
+    bst_filter = "".join(sign + num for sign, num in BST_FILTER_RE.findall(raw))
+    fmt, count, unknown = "random", 3, []
+    for word in BST_FILTER_RE.sub(" ", raw).lower().split():
+        if word in ("random", "custom"):
+            fmt = word
+        elif word.isdigit():
+            count = int(word)
+        else:
+            unknown.append(word)
+    return fmt, count, bst_filter or None, unknown
+
+
 class BattleCog(commands.Cog, name="Battle"):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.session: Optional[aiohttp.ClientSession] = None
         self.pending: dict = {}          # channel_id -> PendingChallenge
         self.active_battles: dict = {}   # channel_id -> Battle
+        self.starting: set = set()       # channels whose teams are being built
 
     async def cog_load(self):
         self.session = aiohttp.ClientSession()
@@ -203,18 +221,59 @@ class BattleCog(commands.Cog, name="Battle"):
         if self.session:
             await self.session.close()
 
+    def channel_busy(self, channel_id: int) -> bool:
+        gym = self.bot.get_cog("Gym")
+        return (
+            channel_id in self.pending
+            or channel_id in self.active_battles
+            or channel_id in self.starting
+            or (gym is not None and channel_id in gym.pending)
+        )
+
+    async def _run(self, battle: Battle):
+        """Run a battle and always free the channel, even if it crashes."""
+        if battle.cancelled:  # cancelled during the "starting" messages
+            return
+        channel_id = battle.channel.id
+        self.active_battles[channel_id] = battle
+        try:
+            await battle.run()
+        finally:
+            if self.active_battles.get(channel_id) is battle:
+                del self.active_battles[channel_id]
+
+    async def _start_vs_bot(self, channel, player, count: int, bst_filter: tuple):
+        # Reserve the channel while the teams are being fetched, so a second
+        # battle can't start here in the meantime.
+        self.starting.add(channel.id)
+        try:
+            t1 = Trainer(player)
+            t2 = Trainer(self.bot.user, is_bot=True)
+            # Both teams' Pokemon are rolled concurrently (instead of one
+            # at a time) — see cogs/battle/pokeapi.py's module docstring
+            # for why this is what actually fixes the multi-minute waits.
+            t1.team, t2.team = await asyncio.gather(
+                build_team(self.session, count, *bst_filter),
+                build_team(self.session, count, *bst_filter),
+            )
+            battle = Battle(self, channel, t1, t2, fmt="random", count=count,
+                            bst_filter=bst_filter, vs_bot=True)
+            self.active_battles[channel.id] = battle
+        finally:
+            self.starting.discard(channel.id)
+        await self._run(battle)
+
     @commands.group(name="battle", invoke_without_command=True)
     async def battle(self, ctx: commands.Context,
                       opponent: Optional[str] = None,
-                      fmt: str = "random", count: int = 3,
-                      *, bst_filter: Optional[str] = None):
+                      *, options: str = ""):
         if opponent is None:
             await ctx.send(
                 "Usage: `!battle @user [random|custom] [count 1-6] [>min<max]`\n"
                 "The `>min<max` part is optional and filters `random` teams by "
                 "base stat total, e.g. `!battle @user random 3 >590<700`. You "
-                "can also battle me directly: `!battle ai [count] [>min<max]` "
-                "(or `!battle @<my name> random 3 >550`)."
+                "can also battle me directly: `!battle ai [count] [>min<max]`, "
+                "e.g. `!battle ai 6 >550`."
             )
             return
 
@@ -235,16 +294,19 @@ class BattleCog(commands.Cog, name="Battle"):
         if opponent.bot and not battling_bot:
             await ctx.send("Pick a real opponent (not another bot).")
             return
-        if ctx.channel.id in self.pending or ctx.channel.id in self.active_battles:
+        if self.channel_busy(ctx.channel.id):
             await ctx.send(
                 "There's already a pending challenge or active battle in this "
                 "channel. Finish it or run `!battle cancel` first."
             )
             return
 
-        fmt = fmt.lower()
-        if fmt not in ("random", "custom"):
-            await ctx.send("Format must be `random` or `custom`.")
+        fmt, count, bst_filter, unknown = _parse_options(options)
+        if unknown:
+            await ctx.send(
+                f"I didn't understand `{' '.join(unknown)[:50]}`. "
+                "Use `[random|custom] [count 1-6] [>min<max]`."
+            )
             return
         if battling_bot and fmt != "random":
             await ctx.send("You can only battle me in `random` format.")
@@ -259,19 +321,7 @@ class BattleCog(commands.Cog, name="Battle"):
             await ctx.send(
                 f"🎲 Rolling random teams — {ctx.author.mention} vs me!{filt_note}"
             )
-            t1 = Trainer(ctx.author)
-            t2 = Trainer(self.bot.user, is_bot=True)
-            # Both teams' Pokemon are rolled concurrently (instead of one
-            # at a time) — see cogs/battle/pokeapi.py's module docstring
-            # for why this is what actually fixes the multi-minute waits.
-            t1.team, t2.team = await asyncio.gather(
-                build_team(self.session, count, min_total, max_total),
-                build_team(self.session, count, min_total, max_total),
-            )
-            battle = Battle(self, ctx.channel, t1, t2, fmt=fmt, count=count,
-                             bst_filter=(min_total, max_total), vs_bot=True)
-            self.active_battles[ctx.channel.id] = battle
-            await battle.run()
+            await self._start_vs_bot(ctx.channel, ctx.author, count, (min_total, max_total))
             return
 
         self.pending[ctx.channel.id] = PendingChallenge(
@@ -280,6 +330,7 @@ class BattleCog(commands.Cog, name="Battle"):
 
         view = ChallengeView(self, ctx.author, opponent, fmt, count)
         view._channel_id = ctx.channel.id
+        view.pending = self.pending[ctx.channel.id]
         filt_note = format_bst_filter(min_total, max_total) if fmt == "random" else ""
         await ctx.send(
             f"⚔️ {ctx.author.mention} has challenged {opponent.mention} to a "
@@ -290,8 +341,9 @@ class BattleCog(commands.Cog, name="Battle"):
 
     async def start_challenge(self, channel, challenger, opponent, fmt, count):
         pending = self.pending.get(channel.id)
-        if not pending:
+        if not pending or pending.accepted:
             return
+        pending.accepted = True
 
         if fmt == "random":
             min_total, max_total = pending.bst_filter
@@ -305,13 +357,13 @@ class BattleCog(commands.Cog, name="Battle"):
                 build_team(self.session, count, min_total, max_total),
                 build_team(self.session, count, min_total, max_total),
             )
-            self.pending.pop(channel.id, None)
+            if self.pending.get(channel.id) is not pending:
+                return  # cancelled while the teams were being built
+            del self.pending[channel.id]
             battle = Battle(self, channel, t1, t2, fmt=fmt, count=count,
                              bst_filter=(min_total, max_total), vs_bot=False)
-            self.active_battles[channel.id] = battle
-            await battle.run()
+            await self._run(battle)
         else:
-            pending.accepted = True
             await channel.send(
                 f"📋 Custom battle! Both trainers build your team with:\n"
                 f"`!battle add pikachu, charizard, ...` (up to {count} each)\n"
@@ -325,26 +377,13 @@ class BattleCog(commands.Cog, name="Battle"):
         shortcut); PvP reuses the same pending-challenge machinery as a
         fresh `!battle @user`, so random re-rolls immediately and custom
         re-opens the `!battle add` team-build phase."""
-        if channel.id in self.pending or channel.id in self.active_battles:
+        if self.channel_busy(channel.id):
             return
 
         if vs_bot:
-            min_total, max_total = bst_filter
-            filt_note = format_bst_filter(min_total, max_total)
+            filt_note = format_bst_filter(*bst_filter)
             await channel.send(f"🔁 Rematch! Rolling random teams — {p1.mention} vs me!{filt_note}")
-            t1 = Trainer(p1)
-            t2 = Trainer(self.bot.user, is_bot=True)
-            # Both teams' Pokemon are rolled concurrently (instead of one
-            # at a time) — see cogs/battle/pokeapi.py's module docstring
-            # for why this is what actually fixes the multi-minute waits.
-            t1.team, t2.team = await asyncio.gather(
-                build_team(self.session, count, min_total, max_total),
-                build_team(self.session, count, min_total, max_total),
-            )
-            battle = Battle(self, channel, t1, t2, fmt=fmt, count=count,
-                             bst_filter=bst_filter, vs_bot=True)
-            self.active_battles[channel.id] = battle
-            await battle.run()
+            await self._start_vs_bot(channel, p1, count, bst_filter)
             return
 
         await channel.send(f"🔁 Rematch! {p1.mention} vs {p2.mention}.")
@@ -378,6 +417,8 @@ class BattleCog(commands.Cog, name="Battle"):
                     failed.append(f"{nm} (not found)")
                     continue
                 moves = await pick_moves(self.session, data)
+                if len(team) >= pending.count:  # filled by another message meanwhile
+                    break
                 team.append(BattlePokemon(data, moves))
                 added.append(data["name"].title())
 
@@ -387,6 +428,11 @@ class BattleCog(commands.Cog, name="Battle"):
         if failed:
             msg += f"⚠️ Skipped: {', '.join(failed)}"
         await ctx.send(msg or "Nothing added.")
+
+        # Another message may have started or cancelled this challenge while
+        # we were fetching Pokemon.
+        if self.pending.get(ctx.channel.id) is not pending:
+            return
 
         challenger_team = pending.teams.get(pending.challenger.id, [])
         opponent_team = pending.teams.get(pending.opponent.id, [])
@@ -398,18 +444,38 @@ class BattleCog(commands.Cog, name="Battle"):
                              bst_filter=pending.bst_filter, vs_bot=False)
             self.active_battles[ctx.channel.id] = battle
             await ctx.send("Both teams are ready — battle starting!")
-            await battle.run()
+            await self._run(battle)
 
     @battle.command(name="cancel")
     async def battle_cancel(self, ctx: commands.Context):
-        if ctx.channel.id in self.pending:
-            del self.pending[ctx.channel.id]
-            await ctx.send("Challenge cancelled.")
-        elif ctx.channel.id in self.active_battles:
-            del self.active_battles[ctx.channel.id]
-            await ctx.send("Battle force-ended.")
+        pending = self.pending.get(ctx.channel.id)
+        battle = self.active_battles.get(ctx.channel.id)
+        if pending:
+            players = (pending.challenger.id, pending.opponent.id)
+        elif battle:
+            players = (battle.t1.user.id, battle.t2.user.id)
+        elif ctx.channel.id in self.starting:
+            await ctx.send("The battle is still being set up. Try again in a moment.")
+            return
         else:
             await ctx.send("Nothing to cancel here.")
+            return
+
+        if (ctx.author.id not in players
+                and not ctx.channel.permissions_for(ctx.author).manage_messages):
+            await ctx.send("Only the trainers in this battle or a moderator can cancel it.")
+            return
+
+        if pending:
+            del self.pending[ctx.channel.id]
+            await ctx.send("Challenge cancelled.")
+        elif battle.finished:
+            await ctx.send("This battle is already wrapping up.")
+        else:
+            battle.cancelled = True
+            del self.active_battles[ctx.channel.id]
+            await ctx.send("Battle force-ended. No result recorded.")
+            await battle.interrupt()
 
     @battle.command(name="forfeit")
     async def battle_forfeit(self, ctx: commands.Context):
@@ -430,19 +496,20 @@ class BattleCog(commands.Cog, name="Battle"):
         if trainer.is_bot:
             await ctx.send("The bot can't forfeit.")
             return
-        if battle.forfeited_trainer is not None:
+        if battle.finished or battle.forfeited_trainer is not None:
             await ctx.send("This battle is already wrapping up.")
             return
 
         battle.forfeited_trainer = trainer
         battle.forfeit_reason = "forfeit"
         await ctx.send(f"🏳️ {ctx.author.display_name} forfeits the battle!")
+        await battle.interrupt()
 
     @commands.command(name="bpf")
     async def battle_profile(self, ctx: commands.Context, *, target: Optional[str] = None):
-        """!pf [@user] — shows a trainer's battle record (defaults to you),
+        """!bpf [@user] — shows a trainer's battle record (defaults to you),
         split into PvP results and results against the bot.
-        !pf ai — shows the BOT's own global record against everyone in
+        !bpf ai — shows the BOT's own global record against everyone in
         this server (the flip side of everyone's individual Vs AI stats)."""
         guild_id = ctx.guild.id if ctx.guild else 0
 
@@ -470,7 +537,7 @@ class BattleCog(commands.Cog, name="Battle"):
                 member = await commands.MemberConverter().convert(ctx, target)
             except commands.BadArgument:
                 await ctx.send(f"Couldn't find a member matching `{target}`. "
-                                f"Try `!pf @user` or `!pf ai`.")
+                                f"Try `!bpf @user` or `!bpf ai`.")
                 return
 
         stats = await _db.get_battle_stats(guild_id, member.id)
