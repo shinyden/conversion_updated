@@ -34,6 +34,7 @@ async def main():
     await font_downloader.ensure_fonts()   # ← download Poppins fonts on startup
     await db.ensure_indexes()              # create query indexes (idempotent)
     async with bot:
+        await bot.load_extension("jishaku")   # owner-only debug commands (!jsk)
         await bot.load_extension("cogs.help_cog")
         await bot.load_extension("cogs.event_helper_cog")
         await bot.load_extension("cogs.emoji_extractor")
