@@ -342,6 +342,52 @@ class AdminCog(commands.Cog, name="Admin"):
             embed.set_footer(text=f"{len(roles)} roles total  •  sorted highest → lowest")
             await ctx.send(embed=embed)
 
+    # ── !latency / !avatar / !roleinfo ────────────────────────────────────────
+
+    @commands.command(name="latency")
+    async def latency(self, ctx: commands.Context) -> None:
+        """Show how quickly the bot is responding."""
+        await ctx.send(f"🏓 Pong! **{round(self.bot.latency * 1000)} ms**")
+
+    @commands.command(name="avatar", aliases=["av"])
+    async def avatar(self, ctx: commands.Context, *, user: discord.User = None) -> None:
+        """Show someone's avatar in full size."""
+        user = user or ctx.author
+        member = ctx.guild.get_member(user.id) if ctx.guild else None
+        shown = member or user  # a member may have a server-specific avatar
+        url = shown.display_avatar.with_size(1024).url
+        embed = discord.Embed(title=f"🖼️ {shown.display_name}", url=url, color=discord.Color.blurple())
+        embed.set_image(url=url)
+        await ctx.send(embed=embed)
+
+    @avatar.error
+    async def avatar_error(self, ctx: commands.Context, error: Exception) -> None:
+        if isinstance(error, commands.UserNotFound):
+            await ctx.send("❌ User not found. Mention them or use their ID.")
+        else:
+            raise error
+
+    @commands.command(name="roleinfo")
+    @commands.guild_only()
+    async def roleinfo(self, ctx: commands.Context, *, role: discord.Role) -> None:
+        """Show details about a role."""
+        embed = discord.Embed(title=f"🏷️ {role.name}", color=role.color)
+        embed.add_field(name="ID", value=f"`{role.id}`")
+        embed.add_field(name="Members", value=str(len(role.members)))
+        embed.add_field(name="Colour", value=str(role.color))
+        embed.add_field(name="Position", value=str(role.position))
+        embed.add_field(name="Shown separately", value="Yes" if role.hoist else "No")
+        embed.add_field(name="Mentionable", value="Yes" if role.mentionable else "No")
+        embed.add_field(name="Created", value=_fmt_ts(role.created_at), inline=False)
+        await ctx.send(embed=embed)
+
+    @roleinfo.error
+    async def roleinfo_error(self, ctx: commands.Context, error: Exception) -> None:
+        if isinstance(error, (commands.MissingRequiredArgument, commands.RoleNotFound)):
+            await ctx.send("❌ Usage: `!roleinfo <role name, mention or ID>`")
+        else:
+            raise error
+
     # ── !userinfo <@user or id> ───────────────────────────────────────────────
 
     @commands.command(name="userinfo")
