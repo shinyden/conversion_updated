@@ -1,23 +1,26 @@
 """
 cogs/help_cog.py  —  Help command.
 
-a!help                  — Overview page with a button for each section
-a!help tracker          — Jump straight to Tracker
-a!help leaderboard      — Jump straight to Leaderboard
-a!help serverstats      — Jump straight to Server Stats
-a!help category         — Jump straight to Category Stats
-a!help autopause        — Jump straight to Autopause
-a!help converter        — Jump straight to Converter
-a!help loans            — Jump straight to Loans
-a!help quiz             — Jump straight to Element Quiz
-a!help calc             — Jump straight to Calculator
+help              — Overview page
+help <section>    — Jump to a section          (help loans)
+help <command>    — Jump to a command's section (help loan, help ss)
 
-Navigation
-──────────
-Overview page  : one button per section (clicks open that section page)
-Section pages  : 🏠 Home button returns to overview
-                 ◀ Prev / Next ▶ to walk between section pages
+Navigation: a dropdown lists every section, plus Home / Prev / Next buttons.
+Only the person who ran the command can use them.
+
+Editing
+───────
+All text lives in SECTIONS. Write `{p}` wherever the prefix goes; it is replaced
+with the prefix the user actually typed. When you add a command, add it to the
+right section and put its name in that section's "aliases".
+
+Discord limits: 25 sections (dropdown), 25 fields per section,
+1024 characters per field, 6000 per embed.
 """
+
+from __future__ import annotations
+
+from typing import Optional
 
 import discord
 from discord.ext import commands
@@ -27,429 +30,488 @@ from discord.ext import commands
 # Data
 # ─────────────────────────────────────────────────────────────────────────────
 
-SECTIONS = [
+SECTIONS: list[dict] = [
     # ── Tracker ──────────────────────────────────────────────────────────────
     {
-        "key":     "tracker",
-        "title":   "📋 Tracker",
-        "emoji":   "📋",
-        "color":   discord.Color.gold(),
-        "summary": "Unified catch & box tracking, user profiles, fled-log routing.",
+        "key": "tracker", "name": "Tracker", "emoji": "📋",
+        "color": discord.Color.gold(),
+        "summary": "Catch and box tracking, profiles, fled logs",
+        "aliases": ["profile", "pf", "check", "fled", "fled-logs", "cleardata"],
         "fields": [
             (
-                "`a!profile` / `a!pf`  `[@user]`",
-                "Unified profile showing **catch stats** (today + all-time) side by side.\n"
-                "Profile buttons:\n"
-                "**📦 Box Stats** — switch to box-opening summary with day-by-day pagination\n"
-                "**🔬 Type Stats** — today's catch type breakdown\n"
-                "**🗺️ Region Stats** — today's catch region breakdown\n"
-                "**📋 Pokémon List** — paginated list with **Today / All Time** toggle\n"
-                "**🗑️ Reset Data** — wipe your own data *(or another user's if you're a mod)*\n"
-                "**🔙 Back** — return to catch stats from any sub-view",
+                "`{p}profile [@user]`  •  `{p}pf`",
+                "Catch stats for today and all time.\n"
+                "Buttons: **Box Stats**, **Type Stats**, **Region Stats**, "
+                "**Pokémon List** (Today / All Time) and **Reset Data**.",
             ),
             (
-                "`a!check`  *(Admin)*",
-                "Reply to **any** Pokétwo message to manually record it.\n"
-                "Works for catches, flees, **and box openings** — routes automatically.",
+                "`{p}check`  *(Manage Server)*",
+                "Reply to a Pokétwo message to record it by hand. Works for "
+                "catches, flees and box openings. Duplicates are skipped.",
             ),
             (
-                "`a!fled-logs <category> <#channel>`  *(Admin)*",
-                "Route fled-alerts for a category to a specific channel.\n"
-                "e.g. `a!fled-logs rares #rare-logs`\n"
-                "Fled records are automatically purged after **7 days** to keep the DB lean.",
+                "`{p}fled-logs <category> <#channel>`  *(Manage Server)*",
+                "Send fled alerts for a category to a channel. A channel ID also works.\n"
+                "Categories: `rares`, `regionals`, `event`\n"
+                "e.g. `{p}fled-logs rares #rare-logs`",
             ),
             (
-                "`a!fled-logs list`  *(Admin)*",
-                "Show the current fled-log channel routing for this server.",
+                "`{p}fled-logs list`  *(Manage Server)*",
+                "Show where each category's fled alerts go.",
             ),
             (
-                "`a!cleardata`  *(Bot owner)*",
-                "Permanently delete **all** data for this server (catches, boxes, flees).\n"
-                "Requires **two separate button confirmations** to prevent accidents.",
+                "`{p}cleardata @user`  *(Manage Server)*",
+                "Delete one user's catch and box records. A user ID also works. "
+                "Asks for confirmation.",
             ),
             (
-                "`a!cleardata @user`  /  `a!cleardata <user_id>`  *(Admin)*",
-                "Permanently delete all catches and box records for **one specific user**.\n"
-                "Requires Manage Server permission. Single button confirmation.",
+                "`{p}cleardata`  *(Bot owner)*",
+                "Delete **all** tracked data for this server. Asks you to confirm "
+                "before anything is removed.",
             ),
         ],
     },
 
-    # ── Leaderboard ───────────────────────────────────────────────────────────
+    # ── Stats ────────────────────────────────────────────────────────────────
     {
-        "key":     "leaderboard",
-        "title":   "🏆 Leaderboard",
-        "emoji":   "🏆",
-        "color":   discord.Color.blurple(),
-        "summary": "Global and category leaderboards — catches, shiny, gigantamax, and boxes.",
+        "key": "stats", "name": "Leaderboards & Stats", "emoji": "🏆",
+        "color": discord.Color.blurple(),
+        "summary": "Leaderboards, server totals, category stats",
+        "aliases": [
+            "leaderboard", "lb", "serverstats", "ss", "catstat", "cs",
+            "categorystat", "category",
+        ],
         "fields": [
             (
-                "`a!leaderboard` / `a!lb`",
-                "Show the leaderboard with two dropdowns:\n"
-                "**Board type** — Catches · Shiny · Gigantamax · **📦 Box Openings**\n"
-                "**Time window** — Today · All Time\n"
-                "All Time correctly reads the full history — no data is lost between sessions.",
+                "`{p}leaderboard`  •  `{p}lb`",
+                "Two dropdowns:\n"
+                "**Board:** Catches, Shiny, Gigantamax, Box Openings\n"
+                "**Time:** Today, All Time",
             ),
             (
-                "`a!leaderboard <category>` / `a!lb <category>`",
-                "Show the leaderboard filtered to a specific Pokémon category.\n"
-                "e.g. `a!lb rares`  •  `a!lb regionals`",
+                "`{p}lb <category>`",
+                "Leaderboard for one category: `rares`, `regionals`, `event`.",
             ),
             (
-                "📦 Box Openings board",
-                "Ranks users by **boxes opened**, with Pokémon unboxed and shinies shown inline.\n"
-                "Supports both Today and All Time windows.",
+                "`{p}serverstats`  •  `{p}ss`",
+                "Server-wide catch and box totals, with Today / All Time buttons.",
+            ),
+            (
+                "`{p}catstat <category>`  •  `{p}cs`  •  `{p}categorystat`",
+                "Spawned, caught, fled and catch rate for a category.\n"
+                "e.g. `{p}cs regionals`",
             ),
         ],
     },
 
-    # ── Server Stats ──────────────────────────────────────────────────────────
+    # ── Battles ──────────────────────────────────────────────────────────────
     {
-        "key":     "serverstats",
-        "title":   "🌐 Server Stats",
-        "emoji":   "🌐",
-        "color":   discord.Color.teal(),
-        "summary": "Combined server-wide totals for catches and box openings.",
+        "key": "battle", "name": "Battles", "emoji": "⚔️",
+        "color": discord.Color.red(),
+        "summary": "Fight players or the bot, records and Elo",
+        "aliases": ["battles", "bpf", "elo"],
         "fields": [
             (
-                "`a!serverstats` / `a!ss`",
-                "Show combined server-wide statistics across **all users**:\n"
-                "**Catches** — total caught, shiny, chain shiny, gigantamax\n"
-                "**Box Openings** — boxes opened, Pokémon unboxed, box shinies, coins, shards, redeems\n\n"
-                "Use the **📅 Today** / **🏅 All Time** buttons to switch time windows.",
+                "`{p}battle @user [random|custom] [1-6] [>min<max]`",
+                "Challenge someone. Default is `random` with 3 Pokémon, all Level 100.\n"
+                "`>min<max` limits random teams by base stat total.\n"
+                "e.g. `{p}battle @rival random 3 >590<700`",
+            ),
+            (
+                "`{p}battle ai [random] [1-6] [>min<max]`",
+                "Fight the bot. Starts at once, random teams only.\n"
+                "To set a size you must include `random`: `{p}battle ai random 6`",
+            ),
+            (
+                "`{p}battle add <name>, <name>, …`",
+                "Build your team for a `custom` battle. It starts when both teams are full.",
+            ),
+            (
+                "`{p}battle forfeit`",
+                "Give up. Your opponent wins and the result is recorded.",
+            ),
+            (
+                "`{p}battle cancel`",
+                "Cancel a challenge or end a battle in this channel. Nothing is recorded.",
+            ),
+            (
+                "`{p}bpf [@user]`  •  `{p}bpf ai`",
+                "Battle record and gym badges. `ai` shows the bot's own record.",
+            ),
+            (
+                "`{p}elo [@user]`  •  `{p}elo lb`",
+                "Elo rating, or the server's top 10. Only battles between players count.",
+            ),
+            (
+                "During a battle",
+                "Pick a move, **Switch** or **Pass Turn**. Switching uses your turn. "
+                "You have 90s, after which your strongest move is used. "
+                "Missing 2 turns in a row forfeits.",
             ),
         ],
     },
 
-    # ── Category Stats ────────────────────────────────────────────────────────
+    # ── Gyms ─────────────────────────────────────────────────────────────────
     {
-        "key":     "category",
-        "title":   "📊 Category Stats",
-        "emoji":   "📊",
-        "color":   discord.Color.from_rgb(0, 180, 160),
-        "summary": "Per-category spawn, catch, and flee statistics.",
+        "key": "gym", "name": "Gyms", "emoji": "🏟️",
+        "color": discord.Color.orange(),
+        "summary": "18 type gyms and badges",
+        "aliases": ["gyms", "badge", "badges"],
         "fields": [
             (
-                "`a!catstat <category>` / `a!cs` / `a!categorystat`",
-                "Show spawned / caught / fled counts and catch rate for a Pokémon "
-                "category, both today and all-time.\n"
-                "e.g. `a!catstat rares`  •  `a!catstat regionals`",
+                "`{p}gym`",
+                "List all 18 gyms and which badges you have.",
+            ),
+            (
+                "`{p}gym <type> [1-6]`",
+                "Challenge a gym. Default team size is 3.\n"
+                "e.g. `{p}gym fire 6`",
+            ),
+            (
+                "`{p}gym add <name>, <name>, …`",
+                "Submit your team. The battle starts when it is full. The leader "
+                "builds a counter-team, and gets tougher as you earn badges.",
+            ),
+            (
+                "`{p}gym list [@user]`",
+                "Show someone's badges.",
+            ),
+            (
+                "`{p}gym cancel`",
+                "Cancel a challenge before the battle starts. Once it has started, "
+                "use `{p}battle forfeit`.",
             ),
         ],
     },
 
-    # ── Autopause ─────────────────────────────────────────────────────────────
+    # ── Loans ────────────────────────────────────────────────────────────────
     {
-        "key":     "autopause",
-        "title":   "🔒 Autopause",
-        "emoji":   "🔒",
-        "color":   discord.Color.red(),
-        "summary": "Auto-lock channels on rare/regional spawns, with reminders and manual unlock.",
+        "key": "loans", "name": "Loans", "emoji": "💰",
+        "color": discord.Color.green(),
+        "summary": "PokéCoin loans, repayments and interest",
+        "aliases": ["loan"],
         "fields": [
             (
-                "`a!autopause enable` / `disable`  *(also: `a!ap`)*  *(Admin)*",
-                "Toggle the entire autopause feature on or off for this server.",
+                "`{p}loan`",
+                "Quick list of loan commands. `{p}loans` also works.",
             ),
             (
-                "`a!autopause status`  *(Admin)*",
-                "Show current config: enabled state, naming bot, delays, reminder roles.",
+                "`{p}loan give @user`",
+                "Opens a form: amount, interest, issue and due date, proof link, note.\n"
+                "A user ID also works.",
             ),
             (
-                "`a!autopause setbot <user_id>`  *(Admin)*",
-                "Set the **Naming Bot** user ID to listen to for rare/regional spawns.",
+                "`{p}loan give @user <amount> [pc|pokecoins]`",
+                "One-line version. Options: `--rate 5`, `--type flat|compound`, "
+                "`--due YYYY-MM-DD`, `--proof <url>`, `--note \"text\"`\n"
+                "e.g. `{p}loan give @ash 500 pc --rate 5 --due 2027-01-31`",
             ),
             (
-                "`a!autopause setlock <seconds>`  *(Admin)*",
-                "Delay before locking the channel after a spawn. `0` = instant.\n"
-                "e.g. `a!ap setlock 30`",
+                "`{p}loan pay <ID> [amount] [--note \"text\"]`",
+                "Record a repayment. Leave out the amount to get a form.",
             ),
             (
-                "`a!autopause setunlock <seconds>`  *(Admin)*",
-                "Delay before the channel auto-unlocks after being locked.\n"
-                "e.g. `a!ap setunlock 300`  *(5 minutes)*",
+                "`{p}loan mgive @user`  •  `{p}loan mpay <ID>`",
+                "Older shortcuts that open the give and pay forms.",
             ),
             (
-                "`a!autopause setreminder <seconds>`  *(Admin)*",
-                "Send a role-ping this many seconds after spawn detection. Must be "
-                "**between** lock and unlock delays. Requires both to be set first.\n"
-                "e.g. `a!ap setreminder 120`",
+                "`{p}loan info <ID>`",
+                "Full details and payment history, with payment and proof buttons.",
             ),
             (
-                "`a!autopause setrole rare <@role>`  *(Admin)*",
-                "Role pinged in reminders for **Rare** spawns.",
+                "`{p}loan proof <ID>`",
+                "Attach proof with a form.",
             ),
             (
-                "`a!autopause setrole regional <@role>`  *(Admin)*",
-                "Role pinged in reminders for **Regional** spawns.",
+                "`{p}loan cancel <ID>`",
+                "Cancel a loan. Lender or Manage Server only.",
             ),
             (
-                "`a!unlock` / `a!u`",
-                "Manually unlock the current channel. Usable by anyone — same as "
-                "pressing the 🔓 Unlock Now button in the lock message.",
+                "`{p}loan list [active|lent|borrowed|all]`",
+                "Your loans. Shows active ones by default.",
             ),
             (
-                "`a!locked`",
-                "View all currently locked channels. Rare / Regional tabs, pagination, "
-                "and a **🔓 Unlock All** button. Each entry links to the spawn message.",
+                "`{p}loan summary [@user]`",
+                "Totals lent and borrowed. Viewing others needs Manage Server.",
+            ),
+            (
+                "`{p}loan server [active|paid|all]`  *(Manage Server)*",
+                "Every loan in the server.",
+            ),
+            (
+                "`{p}loan reset all`  •  `{p}loan reset @user`  *(Bot owner)*",
+                "Permanently delete loans, after confirmation.",
             ),
         ],
     },
 
-    # ── Converter ─────────────────────────────────────────────────────────────
+    # ── Converter ────────────────────────────────────────────────────────────
     {
-        "key":     "converter",
-        "title":   "🔄 Converter",
-        "emoji":   "🔄",
-        "color":   discord.Color.og_blurple(),
-        "summary": "Convert Components V2 messages into classic embeds.",
+        "key": "converter", "name": "Converter", "emoji": "🔄",
+        "color": discord.Color.og_blurple(),
+        "summary": "Turn Components V2 messages into embeds",
+        "aliases": ["convert", "c", "convertch", "cch"],
         "fields": [
             (
-                "`a!convert`  *(reply to a message)*",
-                "Manually convert a **Components V2** message into a classic embed. "
-                "Reply to the target message then run this command.",
+                "`{p}convert`  •  `{p}c`",
+                "Reply to a Components V2 or forwarded message, or give its link or ID.",
             ),
             (
-                "`/convert`  *(slash — reply to a message)*",
-                "Slash-command version of the converter.",
+                "Right-click a message → Apps → **Convert to Embed**",
+                "Same thing from the menu.",
             ),
             (
-                "`a!convertch list`  *(also: `a!cch list`)*  *(Admin)*",
-                "Show which channels auto-conversion is restricted to. "
-                "If the list is empty, conversion runs in **all channels**.",
+                "`{p}convertch list`  •  `{p}cch list`  *(Manage Server)*",
+                "Show the auto-convert channels.",
             ),
             (
-                "`a!convertch add <#channel> …`  *(Admin)*",
-                "Add one or more channels to the auto-conversion allow-list. "
-                "Once any channel is added, conversion is restricted to listed channels only.\n"
-                "e.g. `a!cch add #general #bot-spam`",
+                "`{p}cch add <#channel> …`  *(Manage Server)*",
+                "Turn auto-convert on in these channels and their threads.",
             ),
             (
-                "`a!convertch remove <#channel> …`  *(Admin)*",
-                "Remove one or more channels from the allow-list. "
-                "If the list becomes empty, conversion resumes in **all channels**.\n"
-                "e.g. `a!cch remove #general`",
+                "`{p}cch remove <#channel> …`  •  `{p}cch rm`  *(Manage Server)*",
+                "Turn auto-convert off in these channels.",
             ),
             (
-                "`a!convertch clear`  *(Admin)*",
-                "Clear all channel restrictions — auto-conversion will run in every channel again.",
+                "`{p}cch clear`  *(Manage Server)*",
+                "Empty the list. With no channels listed, auto-convert is **off**.",
             ),
         ],
     },
 
-    # ── Loans ─────────────────────────────────────────────────────────────────
+    # ── Event helper ─────────────────────────────────────────────────────────
     {
-        "key":     "loans",
-        "title":   "💰 Loans",
-        "emoji":   "💰",
-        "color":   discord.Color.green(),
-        "summary": "PokéCoin / PC loan tracker with interest, repayments, and overdue alerts.",
+        "key": "events", "name": "Event Helper", "emoji": "🧰",
+        "color": discord.Color.from_rgb(0, 180, 160),
+        "summary": "Bingo quests and Pokémon ID lists",
+        "aliases": ["event", "eh", "ehelp", "eventhelper", "bingo", "ids"],
         "fields": [
             (
-                "`a!loan give @user`  *(modal — recommended)*",
-                "Opens a **modal form** to create a loan. Fields:\n"
-                "• **Amount** — loan principal\n"
-                "• **Interest** — e.g. `5 flat` or `1 compound` (optional)\n"
-                "• **Issue Date | Due Date** — `YYYY-MM-DD | YYYY-MM-DD`; both optional.\n"
-                "  Leave issue date blank to use today: `| 2025-12-31`\n"
-                "• **Proof Link** — optional URL\n"
-                "• **Note** — optional free text",
+                "`{p}eh`  •  `{p}eh status`  *(Manage Server)*",
+                "Show which features are on. Also `{p}eventhelper`, `{p}ehelp`.",
             ),
             (
-                "`a!loan give @user <amount> [pc|pokecoins]`  *(classic)*",
-                "One-liner loan creation. Optional flags:\n"
-                "`--rate <n>` — interest rate (percent)  •  `--type flat|compound`\n"
-                "`--due YYYY-MM-DD` — due date  •  `--proof <url>`  •  `--note \"text\"`\n"
-                "e.g. `a!loan give @ash 500 pc --rate 5 --type compound --due 2025-12-31`",
+                "`{p}eh enable <feature …|all>`  *(Manage Server)*",
+                "Turn features on. `on` also works.",
             ),
             (
-                "`a!loan pay <LOAN-ID>`  *(modal — recommended)*",
-                "Opens a **modal form** to record a repayment. Fields:\n"
-                "• **Amount Paid** — how much was repaid\n"
-                "• **Date Paid** — `YYYY-MM-DD` (optional, defaults to today)\n"
-                "• **Proof URL** — optional link\n"
-                "• **Note** — optional note (e.g. *first instalment*)",
+                "`{p}eh disable <feature …|all>`  *(Manage Server)*",
+                "Turn features off. `off` also works.",
             ),
             (
-                "`a!loan pay <LOAN-ID> <amount>`  *(classic)*",
-                "Quick inline payment. Optional: `--note \"text\"` to attach a note.",
-            ),
-            (
-                "`a!loan cancel <LOAN-ID>`",
-                "Cancel a loan (lender only). Marks it as cancelled without requiring full repayment.",
-            ),
-            (
-                "`a!loan info <LOAN-ID>`",
-                "View full loan details: amount, interest, issue date, due date, repayment history, "
-                "outstanding balance, and overdue status.\n"
-                "Includes **💸 Record Payment** and **🔗 Attach Proof** action buttons.",
-            ),
-            (
-                "`a!loan proof <LOAN-ID>`",
-                "Attach proof to a loan via modal (URL + paid date + note).",
-            ),
-            (
-                "`a!loan list [lent|borrowed|all]`",
-                "Your personal loan dashboard — active loans by default. "
-                "Pass `lent`, `borrowed`, or `all` to filter.",
-            ),
-            (
-                "`a!loan server [active|paid|all]`  *(Admin)*",
-                "Server-wide loan list. Defaults to active loans.",
-            ),
-            (
-                "`a!loan summary [@user]`",
-                "Quick summary of total lent, borrowed, and outstanding amounts. "
-                "Mention a user to see their summary *(mods only for other users)*.",
+                "Features",
+                "**bingo:** replies to Bingo cards with the non-catch quests and their cells\n"
+                "**sync:** edits or deletes that reply when the card changes\n"
+                "**ids:** adds 🆔 to Pokémon lists. React within 5 minutes to get the "
+                "IDs in PC and mobile format",
             ),
         ],
     },
 
-    # ── Element Quiz ──────────────────────────────────────────────────────────
+    # ── Emoji ────────────────────────────────────────────────────────────────
     {
-        "key":     "quiz",
-        "title":   "🧪 Element Quiz",
-        "emoji":   "🧪",
-        "color":   discord.Color.purple(),
-        "summary": "Periodic table element quiz — auto-spawning or manual incense mode.",
+        "key": "emoji", "name": "Emoji Extractor", "emoji": "😀",
+        "color": discord.Color.yellow(),
+        "summary": "Copy custom emojis into a server",
+        "aliases": ["emojis", "extractemoji", "extractemojis"],
         "fields": [
             (
-                "**Quiz types** *(chosen randomly)*",
-                "**NAME** — masked element name shown; type the answer in chat.\n"
-                "**SYMBOL** — element symbol shown; pick from 4 buttons.\n"
-                "**ATOMIC** — atomic number shown; pick from 4 buttons.\n"
-                "All types show a generated element card image.",
+                "`{p}extractemoji`  •  `{p}extractemojis`",
+                "Reply to a message (or give its link or ID), confirm, then enter the "
+                "ID of the server to save to. If it is full, you are asked before the "
+                "oldest emojis are deleted.",
             ),
             (
-                "`a!quiz trigger`  *(Admin)*",
-                "Manually fire a quiz immediately in the current (or locked) channel.",
+                "Right-click a message → Apps → **Extract Emojis**",
+                "Same thing from the menu.",
             ),
             (
-                "`a!quiz skip`  *(Admin)*",
-                "Skip the currently active quiz without awarding points.",
-            ),
-            (
-                "`a!quiz hint`  *(Admin)*",
-                "Reveal the first letter + length of the answer for an active **NAME** quiz.",
-            ),
-            (
-                "`a!quiz status`  *(Admin)*",
-                "Show the running quiz counter and current active quiz info.",
-            ),
-            (
-                "`a!quiz setchannel [#channel]`  *(Admin)*",
-                "Lock quizzes to a specific channel. Omit the channel to use the current one.",
-            ),
-            (
-                "`a!quiz clearchannel`  *(Admin)*",
-                "Remove the channel lock — quizzes can fire in any channel again.",
-            ),
-            (
-                "`a!quiz scores`  *(Admin)*",
-                "Show the server quiz leaderboard (total correct answers).",
-            ),
-            (
-                "`a!quiz incense start`  *(Admin)*",
-                "Start a **manual incense** session: fires a fixed number of spawns "
-                "at set intervals (configured in bot settings).",
-            ),
-            (
-                "`a!quiz incense stop`  *(Admin)*",
-                "Stop a running manual incense session early.",
+                "Requirements",
+                "You and the bot both need **Manage Expressions** in the target server.",
             ),
         ],
     },
 
-    # ── Calculator ────────────────────────────────────────────────────────────
+    # ── Repeat ───────────────────────────────────────────────────────────────
     {
-        "key":     "calc",
-        "title":   "🧮 Calculator",
-        "emoji":   "🧮",
-        "color":   discord.Color.from_rgb(30, 30, 35),
-        "summary": "Interactive button calculator or instant expression evaluator.",
+        "key": "repeat", "name": "Repeating Messages", "emoji": "🔁",
+        "color": discord.Color.dark_teal(),
+        "summary": "Post a message on a timer",
+        "aliases": ["repeats"],
         "fields": [
             (
-                "`a!calc`  *(also: `a!calculator`)*",
-                "Open an **interactive button calculator** in chat. "
-                "Supports `+  −  ×  ÷  %  ±` and decimal input.\n"
-                "**CE** deletes the last entry  •  **C** resets  •  times out after 5 minutes.",
+                "`{p}repeat set <#channel> <number> <unit> <count|inf> <message>`",
+                "One per channel, at least 30 seconds apart. Units: `s` `m` `h` `d`. "
+                "`inf` or `0` means forever.\n"
+                "e.g. `{p}repeat set #news 30 m 10 Read the rules!`",
             ),
             (
-                "`a!calc <expression>`  *(also: `a!math`)*",
-                "Instantly evaluate a math expression and print the result.\n"
-                "Supports `+ - * / % ( )`.\n"
-                "e.g. `a!calc (10 + 5) * 3`  →  `(10 + 5) * 3 = **45**`",
+                "`{p}repeat pause <#channel>`  •  `{p}repeat resume <#channel>`",
+                "Pause or resume one.",
+            ),
+            (
+                "`{p}repeat remove <#channel>`",
+                "Stop and delete it. `delete` and `stop` also work.",
+            ),
+            (
+                "`{p}repeat status`  •  `{p}repeat list`",
+                "Show this server's repeating messages.",
+            ),
+            (
+                "`{p}repeat pauseall [server|all]`  •  `{p}repeat resumeall [server|all]`",
+                "Pause or resume everything. `all` (every server) is bot owner only.",
+            ),
+            (
+                "`{p}repeat globalstatus`  •  `{p}repeat gstatus`  *(Bot owner)*",
+                "Show repeating messages in every server.",
+            ),
+            (
+                "Permission and slash versions",
+                "These need **Manage Server**. They are also available under `/repeat`.",
+            ),
+        ],
+    },
+
+    # ── Activity ─────────────────────────────────────────────────────────────
+    {
+        "key": "activity", "name": "Activity & Filter", "emoji": "📈",
+        "color": discord.Color.blue(),
+        "summary": "Message graphs, chat leaderboard, word filter",
+        "aliases": ["mg", "messagegraph", "mlb", "mleaderboard", "moderation"],
+        "fields": [
+            (
+                "`{p}mg <hours> [@user]`  •  `{p}messagegraph`",
+                "Graph of messages sent, up to 168 hours (7 days), in IST.",
+            ),
+            (
+                "`{p}mlb [limit]`  •  `{p}mleaderboard`",
+                "Top chatters over the last 7 days. Default 10, max 25.",
+            ),
+            (
+                "`/moderation graph`  •  `/moderation leaderboard`",
+                "Slash versions. The graph offers 12h, 24h or 7 days.",
+            ),
+            (
+                "NSFW filter (automatic)",
+                "Messages and edits that match the word filter are deleted after 7 seconds.",
+            ),
+        ],
+    },
+
+    # ── Welcome ──────────────────────────────────────────────────────────────
+    {
+        "key": "welcome", "name": "Welcome & Leave", "emoji": "👋",
+        "color": discord.Color.purple(),
+        "summary": "Welcome cards, goodbyes, join roles (slash only)",
+        "aliases": ["leave", "autorole"],
+        "fields": [
+            (
+                "`/welcome set_welcome_channel`  •  `/welcome set_leave_channel`",
+                "Choose where welcome and goodbye messages go.",
+            ),
+            (
+                "`/welcome set_auto_role`",
+                "Give every new member a role.",
+            ),
+            (
+                "`/welcome add_special_role`  •  `/welcome remove_special_role`",
+                "Set or remove a role for one particular user when they join.",
+            ),
+            (
+                "`/welcome test_welcome`  •  `/welcome status`",
+                "Send a test welcome, or view the current settings.",
+            ),
+            (
+                "Permission",
+                "These need **Manage Server** by default.",
+            ),
+        ],
+    },
+
+    # ── Admin ────────────────────────────────────────────────────────────────
+    {
+        "key": "admin", "name": "Server Tools", "emoji": "🛠️",
+        "color": discord.Color.dark_grey(),
+        "summary": "Roles, user info, server info",
+        "aliases": ["roles", "roleadd", "roleremove", "rolelist", "userinfo", "serverinfo"],
+        "fields": [
+            (
+                "`{p}roleadd @user <role name>`  *(Manage Roles)*",
+                "Give a member a role. The bot owner can also use this.",
+            ),
+            (
+                "`{p}roleremove @user <role name>`  *(Manage Roles)*",
+                "Take a role away. The bot owner can also use this.",
+            ),
+            (
+                "`{p}rolelist`",
+                "All roles, highest first, with member counts.",
+            ),
+            (
+                "`{p}userinfo <@user|ID|name>`",
+                "Details about a member.",
+            ),
+            (
+                "`{p}serverinfo`",
+                "Details about this server.",
+            ),
+        ],
+    },
+
+    # ── Calculator ───────────────────────────────────────────────────────────
+    {
+        "key": "calc", "name": "Calculator", "emoji": "🧮",
+        "color": discord.Color.from_rgb(120, 120, 130),
+        "summary": "Button calculator or quick maths",
+        "aliases": ["calculator", "math"],
+        "fields": [
+            (
+                "`{p}calc`  •  `{p}calculator`",
+                "Open a button calculator. It stops responding after 5 minutes.",
+            ),
+            (
+                "`{p}calc <expression>`  •  `{p}math`",
+                "Work out an expression. Supports `+ - * / % ( )`.\n"
+                "e.g. `{p}calc (10 + 5) * 3`",
             ),
         ],
     },
 ]
 
-# Flat key → page-index map for direct jumping
-_KEY_TO_PAGE: dict[str, int] = {s["key"]: i + 1 for i, s in enumerate(SECTIONS)}
-
-# Extra aliases that map to existing keys
-_ALIASES: dict[str, str] = {
-    "lb":           "leaderboard",
-    "leaderboards": "leaderboard",
-    "boxes":        "leaderboard",
-    "box":          "leaderboard",
-    "ss":           "serverstats",
-    "server":       "serverstats",
-    "serverstat":   "serverstats",
-    "cs":           "category",
-    "catstat":      "category",
-    "ap":           "autopause",
-    "convert":      "converter",
-    "loan":         "loans",
-    "element":      "quiz",
-    "elements":     "quiz",
-    "calculator":   "calc",
-    "math":         "calc",
-    "pf":           "tracker",
-    "profile":      "tracker",
-    "check":        "tracker",
-    "cleardata":    "tracker",
-    "fled":         "tracker",
+# name/alias → page number (page 0 is the overview)
+_LOOKUP: dict[str, int] = {
+    name: page
+    for page, sec in enumerate(SECTIONS, start=1)
+    for name in (sec["key"], sec["name"].lower(), *sec["aliases"])
 }
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Overview embed (page 0)
+# Embeds
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _overview_embed() -> discord.Embed:
-    e = discord.Embed(
-        title="📖 Help — Command Overview",
-        description=(
-            "Click a button below to open a section, "
-            "or use `a!help <section>` to jump directly.\n\u200b"
-        ),
-        color=discord.Color.dark_grey(),
-    )
-    for sec in SECTIONS:
-        e.add_field(
-            name=f"{sec['emoji']}  {sec['title'].split(' ', 1)[1]}",
-            value=sec["summary"],
-            inline=False,
+def _build_embed(page: int, prefix: str) -> discord.Embed:
+    def fill(text: str) -> str:
+        return text.replace("{p}", prefix)
+
+    if page == 0:
+        lines = [f"{s['emoji']} **{s['name']}**\n-# {s['summary']}" for s in SECTIONS]
+        e = discord.Embed(
+            title="📖 Help",
+            description=(
+                "Pick a section from the menu, or type "
+                f"`{prefix}help <section or command>`.\n\n" + "\n".join(lines)
+            ),
+            color=discord.Color.blurple(),
         )
-    e.set_footer(text="Prefix: a!  •  Fled data auto-purged after 7 days")
-    return e
+        e.set_footer(text="<required>  [optional]")
+        return e
 
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Section embed (pages 1+)
-# ─────────────────────────────────────────────────────────────────────────────
-
-def _section_embed(sec: dict, page_num: int) -> discord.Embed:
-    e = discord.Embed(title=sec["title"], color=sec["color"])
+    sec = SECTIONS[page - 1]
+    e = discord.Embed(title=f"{sec['emoji']} {sec['name']}", color=sec["color"])
     for name, value in sec["fields"]:
-        e.add_field(name=name, value=value, inline=False)
-    e.set_footer(
-        text=(
-            f"Section {page_num}/{len(SECTIONS)}  •  "
-            "Prefix: a!  •  "
-            "a!help <section> to jump directly"
-        )
-    )
+        e.add_field(name=fill(name), value=fill(value), inline=False)
+    e.set_footer(text=f"Section {page}/{len(SECTIONS)}  •  <required>  [optional]")
     return e
 
 
@@ -457,104 +519,83 @@ def _section_embed(sec: dict, page_num: int) -> discord.Embed:
 # View
 # ─────────────────────────────────────────────────────────────────────────────
 
-class HelpView(discord.ui.View):
-    """
-    page == 0      →  overview
-    page == 1..N   →  SECTIONS[page-1]
-    """
-
-    def __init__(self, page: int = 0):
-        super().__init__(timeout=180)
-        self.page = page
-        self._rebuild_buttons()
-
-    # ── button factory ────────────────────────────────────────────────────────
-
-    def _rebuild_buttons(self):
-        self.clear_items()
-
-        if self.page == 0:
-            # Overview: one button per section, up to 5 per row
-            for i, sec in enumerate(SECTIONS):
-                btn = discord.ui.Button(
-                    label=sec["title"],
-                    emoji=sec["emoji"],
-                    style=discord.ButtonStyle.primary,
-                    row=i // 5,
-                    custom_id=f"help_sec_{i}",
+class _SectionSelect(discord.ui.Select):
+    def __init__(self, current: int):
+        super().__init__(
+            placeholder="Choose a section…",
+            row=0,
+            options=[
+                discord.SelectOption(
+                    label=s["name"],
+                    value=str(page),
+                    emoji=s["emoji"],
+                    description=s["summary"][:100],
+                    default=page == current,
                 )
-                btn.callback = self._make_section_callback(i + 1)
-                self.add_item(btn)
-        else:
-            # Section page: Home + Prev + Next
-            home_btn = discord.ui.Button(
-                label="🏠 Home",
-                style=discord.ButtonStyle.secondary,
-                row=0,
-                custom_id="help_home",
-            )
-            home_btn.callback = self._go_home
-            self.add_item(home_btn)
+                for page, s in enumerate(SECTIONS, start=1)
+            ],
+        )
 
-            prev_btn = discord.ui.Button(
-                label="◀ Prev",
-                style=discord.ButtonStyle.secondary,
-                disabled=(self.page == 1),
-                row=0,
-                custom_id="help_prev",
-            )
-            prev_btn.callback = self._go_prev
-            self.add_item(prev_btn)
+    async def callback(self, interaction: discord.Interaction):
+        await self.view.show(interaction, int(self.values[0]))
 
-            next_btn = discord.ui.Button(
-                label="Next ▶",
-                style=discord.ButtonStyle.secondary,
-                disabled=(self.page == len(SECTIONS)),
-                row=0,
-                custom_id="help_next",
-            )
-            next_btn.callback = self._go_next
-            self.add_item(next_btn)
 
-    # ── callbacks ─────────────────────────────────────────────────────────────
+class HelpView(discord.ui.View):
+    """page 0 = overview, pages 1..N = SECTIONS[page - 1]."""
 
-    def _make_section_callback(self, target_page: int):
+    def __init__(self, author_id: int, prefix: str, page: int = 0):
+        super().__init__(timeout=180)
+        self.author_id = author_id
+        self.prefix = prefix
+        self.page = page
+        self.message: Optional[discord.Message] = None
+        self._rebuild()
+
+    def _rebuild(self):
+        self.clear_items()
+        self.add_item(_SectionSelect(self.page))
+        self._add_button("🏠 Home", 0, disabled=self.page == 0)
+        self._add_button("◀ Prev", self.page - 1, disabled=self.page == 0)
+        self._add_button("Next ▶", self.page + 1, disabled=self.page == len(SECTIONS))
+
+    def _add_button(self, label: str, target: int, *, disabled: bool):
+        button = discord.ui.Button(
+            label=label,
+            style=discord.ButtonStyle.secondary,
+            disabled=disabled,
+            row=1,
+        )
+
         async def callback(interaction: discord.Interaction):
-            self.page = target_page
-            self._rebuild_buttons()
-            sec = SECTIONS[self.page - 1]
-            await interaction.response.edit_message(
-                embed=_section_embed(sec, self.page), view=self
-            )
-        return callback
+            await self.show(interaction, target)
 
-    async def _go_home(self, interaction: discord.Interaction):
-        self.page = 0
-        self._rebuild_buttons()
-        await interaction.response.edit_message(embed=_overview_embed(), view=self)
+        button.callback = callback
+        self.add_item(button)
 
-    async def _go_prev(self, interaction: discord.Interaction):
-        self.page -= 1
-        self._rebuild_buttons()
-        sec = SECTIONS[self.page - 1]
-        await interaction.response.edit_message(
-            embed=_section_embed(sec, self.page), view=self
-        )
-
-    async def _go_next(self, interaction: discord.Interaction):
-        self.page += 1
-        self._rebuild_buttons()
-        sec = SECTIONS[self.page - 1]
-        await interaction.response.edit_message(
-            embed=_section_embed(sec, self.page), view=self
-        )
-
-    # ── embed helper (used externally) ────────────────────────────────────────
+    async def show(self, interaction: discord.Interaction, page: int):
+        self.page = page
+        self._rebuild()
+        await interaction.response.edit_message(embed=self.current_embed(), view=self)
 
     def current_embed(self) -> discord.Embed:
-        if self.page == 0:
-            return _overview_embed()
-        return _section_embed(SECTIONS[self.page - 1], self.page)
+        return _build_embed(self.page, self.prefix)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id == self.author_id:
+            return True
+        await interaction.response.send_message(
+            f"Run `{self.prefix}help` to get your own menu.", ephemeral=True
+        )
+        return False
+
+    async def on_timeout(self):
+        for item in self.children:
+            item.disabled = True
+        if self.message:
+            try:
+                await self.message.edit(view=self)
+            except discord.HTTPException:
+                pass
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -567,50 +608,28 @@ class HelpCog(commands.Cog):
         self.bot = bot
 
     @commands.command(name="help")
-    async def help_cmd(self, ctx: commands.Context, *, section: str = None):
-        """
-        Show all bot commands.
+    async def help_cmd(self, ctx: commands.Context, *, topic: str = None):
+        """Show all bot commands, or jump to a section or command."""
+        prefix = ctx.clean_prefix
+        page = 0
 
-        a!help                  — overview with section buttons
-        a!help tracker          — Tracker & profile commands
-        a!help leaderboard      — Leaderboard commands
-        a!help serverstats      — Server-wide stats
-        a!help category         — Category stats commands
-        a!help autopause        — Autopause commands
-        a!help converter        — Converter commands
-        a!help loans            — Loan tracker commands
-        a!help quiz             — Element Quiz commands
-        a!help calc             — Calculator commands
-        """
-        start_page = 0
-
-        if section:
-            key = section.strip().lower()
-            key = _ALIASES.get(key, key)
-            page = _KEY_TO_PAGE.get(key)
-
+        if topic:
+            # accept "loans", "loan give", "!loan", "/welcome status"
+            key = topic.strip().lower().removeprefix(prefix.lower()).lstrip("/!")
+            page = _LOOKUP.get(key) or _LOOKUP.get((key.split() or [""])[0])
             if page is None:
-                match = next(
-                    (s for s in SECTIONS
-                     if key in s["key"] or key in s["title"].lower()),
-                    None,
-                )
-                if match:
-                    page = _KEY_TO_PAGE[match["key"]]
-
-            if page is None:
-                names = list(_KEY_TO_PAGE.keys())
+                sections = ", ".join(f"`{s['key']}`" for s in SECTIONS)
                 await ctx.reply(
-                    f"❌ Unknown section `{section}`.\n"
-                    f"Available: `{'`, `'.join(names)}`",
+                    f"❌ Nothing found for that. Sections: {sections}",
                     mention_author=False,
+                    allowed_mentions=discord.AllowedMentions.none(),
                 )
                 return
 
-            start_page = page
-
-        view = HelpView(page=start_page)
-        await ctx.reply(embed=view.current_embed(), view=view, mention_author=False)
+        view = HelpView(ctx.author.id, prefix, page)
+        view.message = await ctx.reply(
+            embed=view.current_embed(), view=view, mention_author=False
+        )
 
 
 async def setup(bot: commands.Bot):
