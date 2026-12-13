@@ -36,8 +36,10 @@ only the display is converted.
 
 import asyncio
 import io
+import logging
 import re
 import sys
+from collections import deque
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 from zoneinfo import ZoneInfo
@@ -287,10 +289,20 @@ async def _build_leaderboard_embed(guild: discord.Guild, limit: int) -> Optional
     )
 
 
+# ── Snipe settings ───────────────────────────────────────────────────────────
+SNIPE_LIMIT = 10          # deleted / edited messages remembered per channel
+SNIPE_TTL_SECONDS = 3600  # forgotten after 1 hour
+
+
 class ModerationCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self._pending_checks: dict[int, asyncio.Task] = {}
+        # channel_id -> newest-first entries. Kept in memory only, never in
+        # the database, so a restart clears everything.
+        self._deleted: dict[int, deque] = {}
+        self._edited: dict[int, deque] = {}
+        self._no_snipe: set[int] = set()  # ids removed by `purge`
 
     async def cog_load(self):
         # TTL index: any bucket doc auto-deletes RETENTION_SECONDS after its
@@ -319,7 +331,141 @@ class ModerationCog(commands.Cog):
             return
         if before.content == after.content:
             return  # e.g. embed-only edit, nothing new to scan
+        # Never keep text the word filter would remove.
+        if not NSFW_REGEX.search(before.content):
+            self._remember(self._edited, before, after=after.content, url=after.jump_url)
         self._schedule_nsfw_check(after.id, after.channel.id)
+
+    @commands.Cog.listener()
+    async def on_message_delete(self, message: discord.Message):
+        # Only fires for messages the bot saw since it last started.
+        if message.id in self._no_snipe:
+            self._no_snipe.discard(message.id)
+            return
+        if message.author.bot or not message.guild:
+            return
+        if NSFW_REGEX.search(message.content):
+            return  # otherwise snipe would repost what the filter deleted
+        self._remember(self._deleted, message)
+
+    @commands.Cog.listener()
+    async def on_bulk_message_delete(self, messages: list[discord.Message]):
+        self._no_snipe.difference_update(m.id for m in messages)
+
+    # ── Snipe internals ─────────────────────────────────────────────────────
+
+    def _remember(self, store: dict, message: discord.Message, **extra):
+        store.setdefault(message.channel.id, deque(maxlen=SNIPE_LIMIT)).appendleft({
+            "author": message.author.display_name,
+            "avatar": message.author.display_avatar.url,
+            "content": message.content,
+            "files": [(a.filename, a.proxy_url) for a in message.attachments],
+            "stickers": [s.name for s in message.stickers],
+            "at": datetime.now(timezone.utc),
+            **extra,
+        })
+
+    async def _show_snipe(self, ctx: commands.Context, store: dict, number: int, kind: str):
+        cutoff = datetime.now(timezone.utc) - timedelta(seconds=SNIPE_TTL_SECONDS)
+        entries = [e for e in store.get(ctx.channel.id, ()) if e["at"] > cutoff]
+        if not entries:
+            await ctx.send(f"There's no recently {kind} message here.")
+            return
+        if not 1 <= number <= len(entries):
+            await ctx.send(f"Pick a number from 1 to {len(entries)}.")
+            return
+
+        entry = entries[number - 1]
+        embed = discord.Embed(colour=0x5865F2, timestamp=entry["at"])
+        embed.set_author(name=entry["author"], icon_url=entry["avatar"])
+        if "after" in entry:
+            embed.add_field(name="Before", value=entry["content"][:1024] or "*empty*", inline=False)
+            embed.add_field(name="After", value=entry["after"][:1024] or "*empty*", inline=False)
+            embed.add_field(name="\u200b", value=f"[Jump to message]({entry['url']})", inline=False)
+        else:
+            embed.description = entry["content"][:4096] or "*no text*"
+            if entry["files"]:
+                links = "\n".join(f"[{name}]({url})" for name, url in entry["files"])
+                embed.add_field(name="Attachments", value=links[:1024], inline=False)
+                embed.set_image(url=entry["files"][0][1])
+            if entry["stickers"]:
+                embed.add_field(name="Stickers", value=", ".join(entry["stickers"]), inline=False)
+        embed.set_footer(text=f"{number}/{len(entries)} • {kind}")
+        await ctx.send(embed=embed)
+
+    # ── Snipe commands ──────────────────────────────────────────────────────
+
+    @commands.command(name="snipe")
+    @commands.guild_only()
+    async def snipe(self, ctx: commands.Context, number: int = 1):
+        """Show a recently deleted message in this channel."""
+        await self._show_snipe(ctx, self._deleted, number, "deleted")
+
+    @commands.command(name="editsnipe", aliases=["esnipe"])
+    @commands.guild_only()
+    async def editsnipe(self, ctx: commands.Context, number: int = 1):
+        """Show what a recently edited message said before."""
+        await self._show_snipe(ctx, self._edited, number, "edited")
+
+    @commands.command(name="clearsnipe", aliases=["csnipe"])
+    @commands.guild_only()
+    @commands.has_permissions(manage_messages=True)
+    async def clearsnipe(self, ctx: commands.Context):
+        """Forget this channel's deleted and edited messages."""
+        self._deleted.pop(ctx.channel.id, None)
+        self._edited.pop(ctx.channel.id, None)
+        await ctx.send("🧹 Snipe history cleared for this channel.")
+
+    # ── Channel clean-up commands ───────────────────────────────────────────
+
+    @commands.command(name="purge", aliases=["clear"])
+    @commands.guild_only()
+    @commands.has_permissions(manage_messages=True)
+    @commands.bot_has_permissions(manage_messages=True, read_message_history=True)
+    async def purge(self, ctx: commands.Context, amount: int,
+                    member: Optional[discord.Member] = None):
+        """Delete messages from the last `amount` (1-100), optionally one member's."""
+        if not 1 <= amount <= 100:
+            await ctx.send("Choose a number from 1 to 100.")
+            return
+
+        def wanted(message: discord.Message) -> bool:
+            if member is not None and message.author.id != member.id:
+                return False
+            self._no_snipe.add(message.id)
+            return True
+
+        deleted = await ctx.channel.purge(limit=amount, before=ctx.message, check=wanted)
+        self._no_snipe.add(ctx.message.id)
+        try:
+            await ctx.message.delete()
+        except discord.HTTPException:
+            pass
+        await ctx.send(f"🧹 Deleted **{len(deleted)}** message(s).", delete_after=5)
+
+    @commands.command(name="slowmode", aliases=["slow"])
+    @commands.guild_only()
+    @commands.has_permissions(manage_channels=True)
+    @commands.bot_has_permissions(manage_channels=True)
+    async def slowmode(self, ctx: commands.Context, seconds: int):
+        """Set this channel's slowmode. 0 turns it off."""
+        if not 0 <= seconds <= 21600:
+            await ctx.send("Choose a number of seconds from 0 to 21600 (6 hours).")
+            return
+        await ctx.channel.edit(slowmode_delay=seconds)
+        await ctx.send(f"🐢 Slowmode set to **{seconds}s**." if seconds else "Slowmode turned off.")
+
+    async def cog_command_error(self, ctx: commands.Context, error: commands.CommandError):
+        if isinstance(error, (commands.MissingPermissions, commands.BotMissingPermissions)):
+            who = "I need" if isinstance(error, commands.BotMissingPermissions) else "You need"
+            perms = ", ".join(p.replace("_", " ").title() for p in error.missing_permissions)
+            await ctx.send(f"❌ {who} **{perms}** for that.")
+        elif isinstance(error, (commands.MissingRequiredArgument, commands.BadArgument)):
+            await ctx.send(f"❌ Check the command: `{ctx.clean_prefix}help {ctx.command.name}`")
+        elif isinstance(error, commands.NoPrivateMessage):
+            await ctx.send("❌ This command only works in a server.")
+        else:  # keep other errors visible in the console
+            logging.getLogger(__name__).error("Command %s failed", ctx.command, exc_info=error)
 
     # ── NSFW filter internals ───────────────────────────────────────────────
 
