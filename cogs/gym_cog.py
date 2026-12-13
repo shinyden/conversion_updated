@@ -157,6 +157,7 @@ class GymCog(commands.Cog, name="Gym"):
             channel_id in self.pending
             or (battle_cog is not None and channel_id in battle_cog.pending)
             or (battle_cog is not None and channel_id in battle_cog.active_battles)
+            or (battle_cog is not None and channel_id in battle_cog.starting)
         )
 
     @commands.group(name="gym", invoke_without_command=True)
@@ -204,7 +205,12 @@ class GymCog(commands.Cog, name="Gym"):
 
     @gym.command(name="cancel")
     async def gym_cancel(self, ctx: commands.Context):
-        if ctx.channel.id in self.pending:
+        pending = self.pending.get(ctx.channel.id)
+        if pending:
+            if (ctx.author.id != pending.trainer.id
+                    and not ctx.channel.permissions_for(ctx.author).manage_messages):
+                await ctx.send("Only the challenger or a moderator can cancel this.")
+                return
             del self.pending[ctx.channel.id]
             await ctx.send("Gym challenge cancelled.")
         else:
@@ -265,9 +271,17 @@ class GymCog(commands.Cog, name="Gym"):
             msg += f"⚠️ Skipped: {', '.join(failed)}"
         await ctx.send(msg or "Nothing added.")
 
-        if len(pending.team) >= pending.count:
+        if (len(pending.team) >= pending.count
+                and self.pending.get(ctx.channel.id) is pending):
             self.pending.pop(ctx.channel.id, None)
-            await self._start_gym_battle(ctx, pending)
+            battle_cog = self._battle_cog()
+            if battle_cog is not None:
+                battle_cog.starting.add(ctx.channel.id)
+            try:
+                await self._start_gym_battle(ctx, pending)
+            finally:
+                if battle_cog is not None:
+                    battle_cog.starting.discard(ctx.channel.id)
 
     async def _start_gym_battle(self, ctx: commands.Context, pending: PendingGymChallenge):
         battle_cog = self._battle_cog()
@@ -326,6 +340,7 @@ class GymCog(commands.Cog, name="Gym"):
         battle = Battle(battle_cog, ctx.channel, t1, t2, fmt="random",
                          count=pending.count, vs_bot=True)
         battle_cog.active_battles[ctx.channel.id] = battle
+        battle_cog.starting.discard(ctx.channel.id)
         await ctx.send(
             f"⚔️ **Gym battle start!** {pending.trainer.mention} vs the "
             f"{emoji} **{pending.gym_type.title()} Gym** — Level {LEVEL}, "
@@ -335,7 +350,9 @@ class GymCog(commands.Cog, name="Gym"):
             f"held items, and **{t2.heals_left} Hyper Potion(s)**.\n"
             f"✨ Every gym Pokémon is **shiny**!"
         )
-        await battle.run()
+        await battle_cog._run(battle)
+        if battle.cancelled:
+            return  # no winner, so no badge
 
         # Battle.run() already recorded the vs-AI result/Elo and popped the
         # channel out of active_battles — figure out the outcome from the
