@@ -27,8 +27,16 @@ class ChallengeView(discord.ui.View):
         self.opponent = opponent
         self.fmt = fmt
         self.count = count
+        self.pending = None  # the PendingChallenge these buttons belong to
+
+    def _is_current(self) -> bool:
+        return self.cog.pending.get(getattr(self, "_channel_id", None)) is self.pending
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if not self._is_current():
+            await interaction.response.send_message(
+                "This challenge is no longer active.", ephemeral=True)
+            return False
         if interaction.user.id != self.opponent.id:
             await interaction.response.send_message(
                 "This challenge isn't addressed to you.", ephemeral=True)
@@ -36,7 +44,9 @@ class ChallengeView(discord.ui.View):
         return True
 
     async def on_timeout(self):
-        self.cog.pending.pop(getattr(self, "_channel_id", None), None)
+        # Never remove a newer challenge made after this one was cancelled.
+        if self._is_current():
+            self.cog.pending.pop(self._channel_id, None)
 
     @discord.ui.button(label="Accept", style=discord.ButtonStyle.success, emoji="⚔️")
     async def accept(self, interaction: discord.Interaction, button: discord.ui.Button):
