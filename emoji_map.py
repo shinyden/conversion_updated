@@ -49,7 +49,9 @@ EMOJI_MAP: dict[int | str, str] = {
     1586030317683216575: "<:christmas_2026_bar_mid_green:1586598312088313996>",  # old :christmas_2026_bar_mid_green: -> new :christmas_2026_bar_mid_green:
     1586030312855445555: "<:christmas_2026_bar_end_green:1586598313942057052>",  # old :christmas_2026_bar_end_green: -> new :christmas_2026_bar_end_green:
     1586030328634675313: "<:christmas_2026_santa_present:1586598315859120178>",  # old :christmas_2026_santa_present: -> new :christmas_2026_santa_present:
-    1586030324717191271: "<:christmas_2026_grinch_sack:1586598317662543946>",  # old :christmas_2026_grinch_sack: -> new :christmas_2026_grinch_sack:# old :female: -> new :female:# old :male: -> new :male:# old :unknown: -> new :unknown:# old :_: -> new :__emoji:# old :_: -> new :__emoji:# 123456789012345678: "<:replacement:987654321098765432>",
+    1586030324717191271: "<:christmas_2026_grinch_sack:1586598317662543946>",
+  1243289168445051091: "<:__emoji:1586637152899301446>",   "<:__emoji:1586637744560541807>",  # old :_: -> new :__emoji:
+    1243289159993524385: "<:__emoji:1586637746896638094>", # old :christmas_2026_grinch_sack: -> new :christmas_2026_grinch_sack:# old :female: -> new :female:# old :male: -> new :male:# old :unknown: -> new :unknown:# old :_: -> new :__emoji:# old :_: -> new :__emoji:# 123456789012345678: "<:replacement:987654321098765432>",
     # "old_name": "<:replacement:987654321098765432>",
     # "🔥": "<:fire:987654321098765432>",
 }
