@@ -41,7 +41,15 @@ EMOJI_MAP: dict[int | str, str] = {
       1420713960465760357: "<:missingno:1569740655503212639>",  # old :missingno: -> new :missingno:
     1207995667788726272: "<:unknown:1569740657201913898>", 
       1207734081585152101: "<:male:1569740367929147464>",
-      1207734084210532483: "<:female:1569740304783777852>",  # old :female: -> new :female:# old :male: -> new :male:# old :unknown: -> new :unknown:# old :_: -> new :__emoji:# old :_: -> new :__emoji:# 123456789012345678: "<:replacement:987654321098765432>",
+      1207734084210532483: "<:female:1569740304783777852>", 
+    1586030326835056824: "<:christmas_2026_grinch_shield:1586598303397712014>",  # old :christmas_2026_grinch_shield: -> new :christmas_2026_grinch_shield:
+    1586030330559729664: "<:christmas_2026_santa_shield:1586598305583079478>",  # old :christmas_2026_santa_shield: -> new :christmas_2026_santa_shield:
+    1586030322057879553: "<:christmas_2026_bar_start_red:1586598307369721868>",  # old :christmas_2026_bar_start_red: -> new :christmas_2026_bar_start_red:
+    1586030319151091753: "<:christmas_2026_bar_mid_red:1586598309542502410>",  # old :christmas_2026_bar_mid_red: -> new :christmas_2026_bar_mid_red:
+    1586030317683216575: "<:christmas_2026_bar_mid_green:1586598312088313996>",  # old :christmas_2026_bar_mid_green: -> new :christmas_2026_bar_mid_green:
+    1586030312855445555: "<:christmas_2026_bar_end_green:1586598313942057052>",  # old :christmas_2026_bar_end_green: -> new :christmas_2026_bar_end_green:
+    1586030328634675313: "<:christmas_2026_santa_present:1586598315859120178>",  # old :christmas_2026_santa_present: -> new :christmas_2026_santa_present:
+    1586030324717191271: "<:christmas_2026_grinch_sack:1586598317662543946>",  # old :christmas_2026_grinch_sack: -> new :christmas_2026_grinch_sack:# old :female: -> new :female:# old :male: -> new :male:# old :unknown: -> new :unknown:# old :_: -> new :__emoji:# old :_: -> new :__emoji:# 123456789012345678: "<:replacement:987654321098765432>",
     # "old_name": "<:replacement:987654321098765432>",
     # "🔥": "<:fire:987654321098765432>",
 }
