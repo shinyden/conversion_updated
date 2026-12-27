@@ -1,7 +1,7 @@
 """
 Emoji replacement index used by the converter cog.
 
-Whenever the converter builds an embed, every emoji found in the text is looked up
+Whenever the converter builds an embed, every emoji found jin the text is looked up
 here and swapped for the replacement you list.
 
 Keys (any mix):
